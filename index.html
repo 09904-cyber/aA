@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>AR Space Defender - Game</title>
+    <!-- A-Frame Library สำหรับสร้างโลก 3D -->
+    <script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #000;
+        }
+
+        /* วิดีโอกล้องหลังสำหรับพื้นหลัง AR */
+        #webcam {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+        }
+
+        /* A-Frame Scene overlay */
+        a-scene {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+        }
+
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 3;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+        }
+
+        .hud-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #00ffcc;
+            font-size: 20px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(0,255,204,0.7);
+        }
+
+        .stat-box {
+            background: rgba(0, 20, 40, 0.6);
+            border: 1px solid #00ffcc;
+            padding: 10px 18px;
+            border-radius: 12px;
+            backdrop-filter: blur(5px);
+        }
+
+        /* เป้าเล็งกลางหน้าจอ */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 40px;
+            height: 40px;
+            border: 2px solid rgba(0, 255, 204, 0.8);
+            border-radius: 50%;
+            pointer-events: none;
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.5);
+        }
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 6px;
+            height: 6px;
+            background: #ff0055;
+            border-radius: 50%;
+        }
+
+        /* หน้าจอ Start / Game Over */
+        .screen-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(5, 10, 25, 0.85);
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+            backdrop-filter: blur(8px);
+            pointer-events: auto;
+        }
+
+        .screen-overlay h1 {
+            font-size: 36px;
+            margin-bottom: 10px;
+            color: #00ffcc;
+            text-shadow: 0 0 20px #00ffcc;
+        }
+
+        .screen-overlay p {
+            font-size: 16px;
+            color: #a0c0d0;
+            max-width: 80%;
+            margin-bottom: 30px;
+            line-height: 1.5;
+        }
+
+        .btn {
+            background: linear-gradient(45deg, #00ffcc, #0088ff);
+            border: none;
+            color: #000;
+            padding: 15px 40px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.6);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- พื้นหลังวิดีโอกล้องจริง -->
+    <video id="webcam" autoplay playsinline muted></video>
+
+    <!-- ฉาก 3D (A-Frame) -->
+    <a-scene embedded vr-mode-ui="enabled: false">
+        <!-- กล้องหมุนตามเซนเซอร์มือถือหรือเมาส์ -->
+        <a-entity id="camera-holder" position="0 0 0">
+            <a-camera id="main-camera" look-controls="magicWindowTrackingEnabled: true">
+                <!-- Raycaster สำหรับการยิงเป้ากลางหน้าจอ -->
+                <a-entity id="raycaster" raycaster="objects: .target; far: 30" position="0 0 0"></a-entity>
+            </a-camera>
+        </a-entity>
+
+        <!-- แสงสว่างในฉาก -->
+        <a-light type="ambient" intensity="0.8"></a-light>
+        <a-light type="directional" position="1 2 1" intensity="1"></a-light>
+
+        <!-- คอนเทนเนอร์ใส่ยานศัตรู -->
+        <a-entity id="target-container"></a-entity>
+    </a-scene>
+
+    <!-- UI Overlay -->
+    <div id="ui-layer">
+        <div class="hud-top">
+            <div class="stat-box">SCORE: <span id="score-text">0</span></div>
+            <div class="stat-box">TIME: <span id="time-text">30</span>s</div>
+        </div>
+        <div id="crosshair"></div>
+    </div>
+
+    <!-- หน้าจอเริ่มต้น -->
+    <div id="start-screen" class="screen-overlay">
+        <h1>AR SPACE DEFENDER</h1>
+        <p>ยาน UFO กำลังบุกโลก! อนุญาตการใช้กล้อง แล้วหมุนกล้องมองรอบตัว 360° แตะหน้าจอเพื่อยิงทำลายยานให้ได้มากที่สุดภายใน 30 วินาที</p>
+        <button class="btn" onclick="startGame()">START GAME</button>
+    </div>
+
+    <!-- หน้าจอจบเกม -->
+    <div id="gameover-screen" class="screen-overlay hidden">
+        <h1>TIME'S UP!</h1>
+        <p>คะแนนของคุณ: <span id="final-score" style="color:#00ffcc; font-weight:bold; font-size:24px;">0</span></p>
+        <button class="btn" onclick="startGame()">PLAY AGAIN</button>
+    </div>
+
+    <script>
+        let score = 0;
+        let timeLeft = 30;
+        let gameInterval = null;
+        let spawnInterval = null;
+        let isPlaying = false;
+
+        // ระบบเสียงสังเคราะห์ด้วย Web Audio API
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'laser') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } else if (type === 'explosion') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.3);
+                gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.3);
+            }
+        }
+
+        // เปิดใช้งานกล้องหลัง
+        async function initCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { exact: "environment" } },
+                    audio: false
+                });
+                document.getElementById('webcam').srcObject = stream;
+            } catch (err) {
+                // หากไม่มีกล้องหลัง (เช่น เล่นบนคอมพิวเตอร์) ให้ใช้กล้องทั่วไป
+                try {
+                    const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    document.getElementById('webcam').srcObject = fallbackStream;
+                } catch (e) {
+                    console.warn("ไม่สามารถเข้าถึงกล้องได้:", e);
+                }
+            }
+        }
+
+        // สุ่มสร้างยาน UFO รอบตัวผู้เล่น 360 องศา
+        function spawnTarget() {
+            if (!isPlaying) return;
+
+            const container = document.getElementById('target-container');
+            const target = document.createElement('a-entity');
+            target.classList.add('target');
+
+            // คำนวณพิกัดทรงกลมรอบผู้เล่น
+            const distance = 4 + Math.random() * 4; // ระยะห่าง 4-8 เมตร
+            const theta = Math.random() * Math.PI * 2; // มุมรอบตัว
+            const phi = (Math.random() - 0.5) * (Math.PI / 3); // มุมก้ม/เงย
+
+            const x = distance * Math.cos(phi) * Math.sin(theta);
+            const y = distance * Math.sin(phi);
+            const z = -distance * Math.cos(phi) * Math.cos(theta);
+
+            target.setAttribute('position', `${x} ${y} ${z}`);
+
+            // สร้างรูปทรง UFO (จานบิน) จาก 3D Primitives
+            const body = document.createElement('a-cylinder');
+            body.setAttribute('radius', '0.8');
+            body.setAttribute('height', '0.2');
+            body.setAttribute('color', '#00ffcc');
+            body.setAttribute('metalness', '0.8');
+
+            const dome = document.createElement('a-sphere');
+            dome.setAttribute('radius', '0.4');
+            dome.setAttribute('position', '0 0.15 0');
+            dome.setAttribute('color', '#ff0055');
+            dome.setAttribute('opacity', '0.8');
+
+            target.appendChild(body);
+            target.appendChild(dome);
+
+            // เคลื่อนที่ลอยขึ้นลงเบาๆ
+            target.setAttribute('animation', `property: position; to: ${x} ${y + 0.5} ${z}; dir: alternate; dur: 1500; loop: true; easing: easeInOutSine`);
+
+            container.appendChild(target);
+
+            // ยานหายไปเองถ้าไม่ถูกยิงภายใน 5 วินาที
+            setTimeout(() => {
+                if (target.parentNode) {
+                    target.parentNode.removeChild(target);
+                }
+            }, 5000);
+        }
+
+        // ยิงเลเซอร์เมื่อผู้เล่นกดหน้าจอ
+        function shoot() {
+            if (!isPlaying) return;
+
+            playSound('laser');
+
+            const raycaster = document.getElementById('raycaster').components.raycaster;
+            const intersection = raycaster.intersectedEls[0];
+
+            if (intersection && intersection.classList.contains('target')) {
+                playSound('explosion');
+                createExplosionEffect(intersection.getAttribute('position'));
+                intersection.parentNode.removeChild(intersection);
+                
+                score += 100;
+                document.getElementById('score-text').innerText = score;
+            }
+        }
+
+        // สร้างเอฟเฟกต์การระเบิด
+        function createExplosionEffect(pos) {
+            const container = document.getElementById('target-container');
+            const exp = document.createElement('a-sphere');
+            exp.setAttribute('position', pos);
+            exp.setAttribute('radius', '0.2');
+            exp.setAttribute('color', '#ffaa00');
+            exp.setAttribute('animation', 'property: scale; to: 3 3 3; dur: 200; easing: easeOutQuad');
+            exp.setAttribute('animation__fade', 'property: components.material.material.opacity; to: 0; dur: 200; easing: easeOutQuad');
+            
+            container.appendChild(exp);
+            setTimeout(() => {
+                if (exp.parentNode) exp.parentNode.removeChild(exp);
+            }, 250);
+        }
+
+        // เริ่มเกม
+        function startGame() {
+            score = 0;
+            timeLeft = 30;
+            isPlaying = true;
+
+            document.getElementById('score-text').innerText = score;
+            document.getElementById('time-text').innerText = timeLeft;
+
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.add('hidden');
+
+            // ล้างยานเก่าออก
+            document.getElementById('target-container').innerHTML = '';
+
+            // อนุญาตใช้งาน Audio Context
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            // เริ่มนับเวลาถอยหลัง
+            clearInterval(gameInterval);
+            gameInterval = setInterval(() => {
+                timeLeft--;
+                document.getElementById('time-text').innerText = timeLeft;
+                if (timeLeft <= 0) {
+                    endGame();
+                }
+            }, 1000);
+
+            // เริ่มการสุ่มเกิดของศัตรู
+            clearInterval(spawnInterval);
+            spawnInterval = setInterval(spawnTarget, 800);
+        }
+
+        // จบเกม
+        function endGame() {
+            isPlaying = false;
+            clearInterval(gameInterval);
+            clearInterval(spawnInterval);
+
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('gameover-screen').classList.remove('hidden');
+        }
+
+        // Event Listeners
+        window.addEventListener('click', shoot);
+        window.addEventListener('touchstart', (e) => {
+            // ป้องกัน Double Tap Zoom บนมือถือ
+            if (e.target.tagName !== 'BUTTON') {
+                shoot();
+            }
+        });
+
+        // เริ่มต้นกล้องเมื่อโหลดหน้าเว็บ
+        window.onload = () => {
+            initCamera();
+        };
+    </script>
+</body>
+</html>
